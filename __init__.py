@@ -3,7 +3,9 @@
 Registers:
   * a ``vaultwarden`` :class:`SecretSource` (bulk) that pulls a vault
     item's custom fields via the ``bw`` CLI, and
-  * the ``hermes vaultwarden setup|status|sync|disable`` CLI tree.
+  * the ``hermes vaultwarden setup|unlock|lock|status|sync|disable`` CLI tree,
+    and
+  * the ``/vaultwarden status|reload|lock`` chat command (never a password).
 
 Install: symlink (or copy) this directory to ``~/.hermes/plugins/vaultwarden``
 and add ``vaultwarden`` to ``plugins.enabled`` in ``~/.hermes/config.yaml``
@@ -13,8 +15,9 @@ and add ``vaultwarden`` to ``plugins.enabled`` in ``~/.hermes/config.yaml``
 
 def register(ctx):
     try:
-        from . import vw_cli, vw_source
+        from . import vw_chat, vw_cli, vw_source
     except ImportError:  # loader without package context
+        import vw_chat
         import vw_cli
         import vw_source
 
@@ -28,4 +31,10 @@ def register(ctx):
             "Pull env vars from a Vaultwarden vault item's custom fields "
             "via the bw CLI"
         ),
+    )
+    ctx.register_command(
+        "vaultwarden",
+        vw_chat.handle,
+        description="Vaultwarden vault: status, reload secrets, lock",
+        args_hint="status|reload|lock",
     )

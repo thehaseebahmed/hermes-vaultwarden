@@ -22,8 +22,8 @@ back up and gets its secrets with no one stepping in.
 | | Unattended (`--auto-unlock`) | Interactive |
 |---|---|---|
 | Login | automatic, with the personal API key | you, with `bw login` |
-| Unlock | automatic, with the master password from the environment | you, with `bw unlock` |
-| `BW_SESSION` token | in memory only (an existing `BW_SESSION` is ignored) | stored in the Hermes `.env` |
+| Unlock | automatic, with the master password from the environment | you, with `hermes vaultwarden unlock` |
+| Session token | in memory only (an existing `BW_SESSION` is ignored) | RAM-backed `0600` file (`$XDG_RUNTIME_DIR` or `/dev/shm`), never `.env` |
 | CLI state | isolated per Hermes profile | default `bw` state |
 | Server | explicit HTTPS URL required | whatever `bw config server` set |
 

@@ -12,6 +12,7 @@ from agent.secret_sources import registry
 from agent.secret_sources.base import FetchResult, SecretSource
 
 import vw_cli as cli
+import vw_session as vws
 import vw_source as vw
 
 _SESSION = "test-session-token"
@@ -95,44 +96,63 @@ def _configure_setup(monkeypatch, config):
         vw, "fetch_vaultwarden_secrets", mock.Mock(return_value=({}, []))
     )
     save_env = mock.Mock()
-    monkeypatch.setattr(cli, "save_env_value", save_env)
-    monkeypatch.setattr(cli, "get_env_path", lambda: Path("/tmp/.env"))
+    # Patched at the source module so any caller, however imported, is caught.
+    monkeypatch.setattr("hermes_cli.config.save_env_value", save_env)
     monkeypatch.setattr(cli, "save_config", mock.Mock())
     return save_env
 
 
-def test_setup_session_flag_is_saved_to_env(monkeypatch):
+@pytest.fixture
+def ram_session(tmp_path, monkeypatch):
+    run = tmp_path / "run"
+    run.mkdir(mode=0o700)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(run))
+    monkeypatch.setattr(vws, "_FALLBACK_DIR", tmp_path / "no-shm")
+    monkeypatch.setattr(cli, "get_hermes_home", lambda: tmp_path)
+    monkeypatch.delenv("BW_SESSION", raising=False)
+    return tmp_path
+
+
+def test_setup_session_mode_never_writes_env(monkeypatch, ram_session):
     config = {"secrets": {"vaultwarden": {}}}
-    # setenv first so monkeypatch restores BW_SESSION after setup writes it
-    monkeypatch.setenv("BW_SESSION", "")
-    monkeypatch.delenv("BW_SESSION")
     save_env = _configure_setup(monkeypatch, config)
 
     assert cli.cmd_setup(_setup_args(session=_SESSION)) == 0
 
-    save_env.assert_called_once_with("BW_SESSION", _SESSION)
-    assert cli.os.environ["BW_SESSION"] == _SESSION
+    save_env.assert_not_called()
+    assert "BW_SESSION" not in cli.os.environ
+    assert vws.read_session(ram_session) == _SESSION
     vw_cfg = config["secrets"]["vaultwarden"]
     assert vw_cfg["override_existing"] is True
     assert vw_cfg["auto_unlock"] is False
 
 
-def test_setup_prompts_for_session_when_missing(monkeypatch):
+def test_setup_unlocks_when_no_session_is_available(monkeypatch, ram_session):
     config = {"secrets": {"vaultwarden": {}}}
-    # setenv first so monkeypatch restores BW_SESSION after setup writes it
-    monkeypatch.setenv("BW_SESSION", "")
-    monkeypatch.delenv("BW_SESSION")
     save_env = _configure_setup(monkeypatch, config)
     monkeypatch.setattr(cli.sys, "stdin", mock.MagicMock(isatty=lambda: True))
-    prompt = mock.Mock(return_value=f"  {_SESSION}  ")
-    monkeypatch.setattr(cli, "masked_secret_prompt", prompt)
-    # later binding prompts: answer blank (skip)
     monkeypatch.setattr(cli.Console, "input", lambda *_a, **_k: "")
+
+    def fake_unlock(_args):
+        vws.write_session(ram_session, _SESSION)
+        return 0
+
+    unlock = mock.Mock(side_effect=fake_unlock)
+    monkeypatch.setattr(cli, "cmd_unlock", unlock)
 
     assert cli.cmd_setup(_setup_args()) == 0
 
-    prompt.assert_called_once()
-    save_env.assert_called_once_with("BW_SESSION", _SESSION)
+    unlock.assert_called_once()
+    save_env.assert_not_called()
+
+
+def test_setup_without_tty_or_session_fails_with_unlock_hint(monkeypatch, ram_session, capsys):
+    config = {"secrets": {"vaultwarden": {}}}
+    _configure_setup(monkeypatch, config)
+
+    assert cli.cmd_setup(_setup_args()) == 1
+
+    assert "hermes vaultwarden unlock" in capsys.readouterr().out
 
 
 def test_setup_auto_unlock_does_not_persist_session(monkeypatch, tmp_path):
@@ -299,7 +319,7 @@ def test_sync_apply_does_not_force_override_or_replace_bootstrap(monkeypatch, tm
     real_apply = registry.apply_all
 
     with mock.patch.object(
-        cli.secret_registry, "apply_all", wraps=real_apply
+        registry, "apply_all", wraps=real_apply
     ) as apply_all:
         result = cli.cmd_sync(argparse.Namespace(apply=True))
 

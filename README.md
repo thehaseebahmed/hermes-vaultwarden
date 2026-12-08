@@ -115,23 +115,42 @@ If the Vaultwarden endpoint uses a private CA, set `NODE_EXTRA_CA_CERTS` to its
 PEM certificate path. The plugin passes only that standard trust-path variable
 to `bw`; it never disables TLS verification.
 
-### Interactive session
+### Interactive session (default; auto-login stays off)
 
-Existing interactive behavior remains supported:
+The user unlocks the vault; nothing unlocks it on its own.
 
 ```bash
 bw config server https://your-vaultwarden.example.com
-bw login
-export BW_SESSION=$(bw unlock --raw)
+bw login                              # once
+hermes vaultwarden unlock             # hidden master-password prompt
 hermes vaultwarden setup --item-id '<vault-item-uuid>'
 ```
 
-The setup command takes the token from `--session`, then `BW_SESSION`, and
-otherwise prompts for it (hidden input). In this mode the token is stored in
-the Hermes `.env` so the gateway and later processes can use it, and
-`override_existing` defaults to `true` (vault values win over `.env`), as
-before auto-unlock existed. `bw` honours a relocated `BITWARDENCLI_APPDATA_DIR`
-in this mode.
+`unlock` runs `bw unlock --passwordenv` (the password reaches only that child's
+environment) and keeps the resulting session in a `0600` file under
+`$XDG_RUNTIME_DIR` or `/dev/shm`: RAM-backed, gone at reboot or logout, and not
+part of any backup of `$HERMES_HOME`. If neither directory exists, `unlock`
+refuses rather than writing the session to disk. `hermes vaultwarden lock`
+deletes it and runs `bw lock`.
+
+Setup never writes `BW_SESSION` to `.env`. It takes a session from `--session`
+(which goes to the same RAM-backed file), an exported `BW_SESSION`, or a prior
+`unlock`; with none, it runs `unlock` for you. An existing `BW_SESSION` in
+`.env` from an older setup is still read, but you can delete it.
+
+Hermes' own Bitwarden unlock also counts: if you unlock Bitwarden in the
+Credential Vault (the masked CLI prompt, or Desktop's Passwords & Logins →
+Unlock), the next secret load in that process uses its token, and `/vaultwarden
+reload` applies it. That token never touches the filesystem, so it is the
+tightest option. It takes priority over the file and `BW_SESSION`. Caveats: it
+relies on an internal Hermes module (`agent.vault_backends.unlock`, not in the
+public plugin API, so `hermes plugins validate` warns and a Hermes update can
+break it; the plugin then simply ignores it), it shares `bw`'s default data
+directory with this mode so both must use the same server, and `bw lock` from
+either side locks both.
+
+After a reboot the gateway starts locked: run `hermes vaultwarden unlock`, then
+reload (below).
 
 Secrets are read from **one vault item's custom fields** — name each
 field after the env var it should set (e.g. `OPENROUTER_API_KEY`).
@@ -147,17 +166,36 @@ clears it from `config.yaml`.
 | Command | What it does |
 |---|---|
 | `hermes vaultwarden setup` | Configure authentication and select an item; `--item-id` is preferred |
+| `hermes vaultwarden unlock` | Hidden master-password prompt on the host; the session is kept in a RAM-backed `0600` file (`$XDG_RUNTIME_DIR` or `/dev/shm`), never in `.env`. Refuses when neither exists |
+| `hermes vaultwarden lock` | Delete that session file, clear cached secrets, forget Hermes' own in-process Bitwarden unlock and run `bw lock` |
 | `hermes vaultwarden status` | Config, binary, server, and bootstrap-variable presence (never values) |
 | `hermes vaultwarden sync` | `bw sync` + fresh orchestrated fetch, dry-run table; `--apply` commits only Vaultwarden-attributed values to the current process |
 | `hermes vaultwarden reset-auth` | Log out only this Hermes profile's isolated `bw` state |
 | `hermes vaultwarden disable` | Flips `secrets.vaultwarden.enabled` to false and clears the disk cache |
+
+## Chat command
+
+`/vaultwarden status | reload | lock` works from any Hermes chat surface.
+There is no `unlock`: a message cannot be deleted by the plugin, so a master
+password typed into chat would stay in the platform's history. Unlock on the
+host (`hermes vaultwarden unlock`) or with Hermes' own masked prompt, then:
+
+| Command | What it does |
+|---|---|
+| `/vaultwarden status` | Locked or unlocked, and the mode. Never prints a value |
+| `/vaultwarden reload` | Re-reads the vault item and exports its fields into the running process. A value the vault supplied earlier is replaced by its rotation; a value set by `.env`, the shell or another source is left alone |
+| `/vaultwarden lock` | Deletes the stored session, forgets Hermes' own Bitwarden unlock, runs `bw lock`, clears the plaintext cache (`cache_ttl_seconds`), and unsets every variable that still holds a value the vault supplied. A variable you set by hand to a different value stays |
+
+Replies list variable names only. Chat commands follow Hermes' slash-command
+access policy (`allow_admin_from`); without one, anyone who may talk to the bot
+may reload or lock.
 
 ## Config (`secrets.vaultwarden.*` in config.yaml)
 
 | Key | Default | Meaning |
 |---|---|---|
 | `enabled` | `false` | Master switch |
-| `session_env` | `BW_SESSION` | Env var holding the `bw unlock --raw` token |
+| `session_env` | `BW_SESSION` | Env var holding a `bw unlock --raw` token you exported yourself; the RAM-backed session from `unlock` is read first |
 | `auto_unlock` | `false` | Mint a memory-only session from personal API-key credentials (`session_env` is then ignored) |
 | `remint_on_auth_expired` | `true` | Reuse proven in-memory auto-unlock sessions and retry once after expiry |
 | `credentials_command` | `""` | Auto-unlock helper printing `KEY=VALUE` credential lines (e.g. `secret-tool lookup`); fills names missing from the environment, in memory only |
