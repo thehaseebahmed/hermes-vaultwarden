@@ -1,0 +1,69 @@
+"""Stage a full secret-source pass in a private mapping, then optionally commit it.
+
+Shared by ``hermes vaultwarden sync`` and the chat ``/vaultwarden reload``.
+Staging runs the normal orchestration, so protected variables,
+``preserve_existing``, mapped-vs-bulk precedence, first-claim-wins and
+provenance all hold.  Committing copies only Vaultwarden-attributed values
+into ``os.environ``; it never changes ``override_existing`` semantics.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Dict, List, Set
+
+from agent.secret_sources import registry as secret_registry
+
+
+class StageError(RuntimeError):
+    """The staged pass could not produce a Vaultwarden result."""
+
+
+@dataclass
+class Staged:
+    report: Any
+    vw_report: Any
+    staged_env: Dict[str, str]
+    orchestrated_cfg: dict
+    attributed: Set[str] = field(default_factory=set)
+    names: List[str] = field(default_factory=list)
+
+
+def stage(secrets_cfg: dict, vw_cfg: dict, home: Path) -> Staged:
+    orchestrated_cfg = dict(secrets_cfg) if isinstance(secrets_cfg, dict) else {}
+    orchestrated_vw_cfg = dict(vw_cfg)
+    orchestrated_vw_cfg["cache_ttl_seconds"] = 0
+    orchestrated_cfg["vaultwarden"] = orchestrated_vw_cfg
+    staged_env = dict(os.environ)
+    report = secret_registry.apply_all(orchestrated_cfg, home, environ=staged_env)
+    vw_report = next((sr for sr in report.sources if sr.name == "vaultwarden"), None)
+    if vw_report is None:
+        raise StageError(
+            "Vaultwarden secret source is not registered in the Hermes orchestrator."
+        )
+    if not vw_report.result.ok:
+        raise StageError(f"Fetch failed: {vw_report.result.error}")
+    attributed = {
+        name
+        for name, provenance in report.provenance.items()
+        if provenance.source == "vaultwarden"
+    }
+    names = sorted(
+        set(vw_report.result.secrets)
+        | attributed
+        | set(vw_report.skipped_existing)
+        | set(vw_report.skipped_claimed)
+        | set(vw_report.skipped_protected)
+        | set(vw_report.skipped_invalid)
+    )
+    return Staged(report, vw_report, staged_env, orchestrated_cfg, attributed, names)
+
+
+def commit(staged: Staged) -> List[str]:
+    """Export the attributed values into this process; return their names."""
+    exported = sorted(staged.attributed)
+    for key in exported:
+        os.environ[key] = staged.staged_env[key]
+    return exported

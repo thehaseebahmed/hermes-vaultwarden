@@ -33,8 +33,10 @@ from rich.table import Table
 
 try:
     from . import vw_source as vw
+    from .vw_apply import StageError, commit as commit_staged, stage as stage_vault
 except ImportError:  # loaded outside the plugin package (tests, direct import)
     import vw_source as vw
+    from vw_apply import StageError, commit as commit_staged, stage as stage_vault
 
 
 # ---------------------------------------------------------------------------
@@ -616,32 +618,16 @@ def cmd_sync(args: argparse.Namespace) -> int:
 
     console.print("[dim]Syncing vault from server…[/dim]")
 
-    # Stage the normal full-source orchestration pass in a private mapping.
-    # This preserves protected variables, preserve_existing, mapped-vs-bulk
-    # precedence, first-claim-wins, and provenance.  --apply controls only
-    # whether Vaultwarden-attributed results are committed to this process;
-    # it never changes override_existing semantics.
+    # Stage the normal full-source orchestration pass; --apply controls only
+    # whether Vaultwarden-attributed results are committed to this process.
     secrets_cfg = cfg.get("secrets") or {}
-    orchestrated_cfg = dict(secrets_cfg) if isinstance(secrets_cfg, dict) else {}
-    orchestrated_vw_cfg = dict(vw_cfg)
-    orchestrated_vw_cfg["cache_ttl_seconds"] = 0
-    orchestrated_cfg["vaultwarden"] = orchestrated_vw_cfg
-    staged_env = dict(os.environ)
-    report = secret_registry.apply_all(
-        orchestrated_cfg,
-        get_hermes_home(),
-        environ=staged_env,
-    )
-    vw_report = next((sr for sr in report.sources if sr.name == "vaultwarden"), None)
-    if vw_report is None:
-        console.print(
-            "[red]Vaultwarden secret source is not registered in the Hermes "
-            "orchestrator.[/red]"
-        )
+    try:
+        staged = stage_vault(secrets_cfg, vw_cfg, get_hermes_home())
+    except StageError as exc:
+        console.print(f"[red]{escape(str(exc))}[/red]")
         return 1
-    if not vw_report.result.ok:
-        console.print(f"[red]Fetch failed: {vw_report.result.error}[/red]")
-        return 1
+    report, vw_report = staged.report, staged.vw_report
+    orchestrated_cfg, staged_env = staged.orchestrated_cfg, staged.staged_env
 
     for warning in vw_report.result.warnings:
         console.print(f"[yellow]warning:[/yellow] {warning}")
@@ -650,19 +636,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
         if any(warning.startswith(f"{name}:") for name in contested):
             console.print(f"[yellow]warning:[/yellow] {warning}")
 
-    attributed = {
-        name
-        for name, provenance in report.provenance.items()
-        if provenance.source == "vaultwarden"
-    }
-    names = sorted(
-        set(vw_report.result.secrets)
-        | attributed
-        | set(vw_report.skipped_existing)
-        | set(vw_report.skipped_claimed)
-        | set(vw_report.skipped_protected)
-        | set(vw_report.skipped_invalid)
-    )
+    attributed, names = staged.attributed, staged.names
     if not names:
         console.print("[yellow]No usable fields in vault item.[/yellow]")
         return 0
@@ -682,7 +656,6 @@ def cmd_sync(args: argparse.Namespace) -> int:
             provenance = report.provenance.get(key)
             overrode = bool(provenance and provenance.overrode_env)
             if args.apply:
-                os.environ[key] = staged_env[key]
                 applied += 1
                 action = "[green]exported[/green]" + (" (overrode)" if overrode else "")
             else:
@@ -703,6 +676,8 @@ def cmd_sync(args: argparse.Namespace) -> int:
         table.add_row(key, action)
 
     console.print(table)
+    if args.apply:
+        commit_staged(staged)
 
     if not args.apply:
         console.print(
