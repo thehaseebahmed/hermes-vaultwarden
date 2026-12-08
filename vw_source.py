@@ -74,6 +74,11 @@ from agent.secret_sources.base import (
     scrub_ansi,
 )
 
+try:
+    from . import vw_session
+except ImportError:  # loaded outside the plugin package (tests, direct import)
+    import vw_session
+
 logger = logging.getLogger(__name__)
 
 _BW_RUN_TIMEOUT = 30.0
@@ -1172,7 +1177,9 @@ class VaultwardenSource(SecretSource):
         # In auto_unlock mode the env token is never used: bw reads the
         # isolated profile dir, and a leftover BW_SESSION from .env was
         # issued for a different state dir (or a previous unlock).
-        session = "" if auto_unlock else env_session
+        # Interactive mode: the RAM-backed file `hermes vaultwarden unlock`
+        # wrote, else a BW_SESSION the user exported themselves.
+        session = "" if auto_unlock else (vw_session.read_session(home_path) or env_session)
         if auto_unlock and env_session:
             result.warnings.append(
                 f"auto_unlock: ignoring {session_env} from the environment; "
@@ -1243,8 +1250,8 @@ class VaultwardenSource(SecretSource):
 
         if not session:
             result.error = (
-                f"secrets.vaultwarden.enabled is true but {session_env} is not "
-                "set. Run `hermes vaultwarden setup`, or set "
+                "secrets.vaultwarden.enabled is true but the vault is locked. "
+                f"Run `hermes vaultwarden unlock`, export {session_env}, or set "
                 "secrets.vaultwarden.auto_unlock=true to mint a session from "
                 "a personal API key and master password."
             )

@@ -33,9 +33,11 @@ from rich.table import Table
 
 try:
     from . import vw_source as vw
+    from . import vw_session
     from .vw_apply import StageError, commit as commit_staged, stage as stage_vault
 except ImportError:  # loaded outside the plugin package (tests, direct import)
     import vw_source as vw
+    import vw_session
     from vw_apply import StageError, commit as commit_staged, stage as stage_vault
 
 
@@ -105,6 +107,15 @@ def setup_parser(parser: argparse.ArgumentParser) -> None:
         help="Export the item's notes under this env-var name (optional)",
     )
     setup.set_defaults(func=cmd_setup)
+
+    unlock = sub.add_parser(
+        "unlock",
+        help="Unlock the vault with a hidden master-password prompt (session kept in RAM only)",
+    )
+    unlock.set_defaults(func=cmd_unlock)
+
+    lock = sub.add_parser("lock", help="Forget the unlocked session and lock bw")
+    lock.set_defaults(func=cmd_lock)
 
     status = sub.add_parser("status", help="Show config + binary + session status")
     status.set_defaults(func=cmd_status)
@@ -687,6 +698,70 @@ def cmd_sync(args: argparse.Namespace) -> int:
         )
     else:
         console.print(f"\n  [green]Exported {applied} secret(s) into current process.[/green]")
+    return 0
+
+
+def cmd_unlock(args: argparse.Namespace) -> int:
+    """Mint a ``bw`` session from a hidden master-password prompt; keep it in RAM only."""
+    console = Console()
+    cfg = load_config()
+    vw_cfg = (cfg.get("secrets") or {}).get("vaultwarden") or {}
+    if not vw_session.ram_dir_available():
+        console.print(
+            "[red]No RAM-backed directory (XDG_RUNTIME_DIR or /dev/shm) is available, "
+            "so the session cannot be kept off disk.[/red]  Use auto-unlock instead, "
+            "or export BW_SESSION yourself."
+        )
+        return 1
+    binary = vw.find_bw(vw_cfg.get("binary_path"))
+    if binary is None:
+        console.print("[red]bw binary not found.[/red]")
+        return 1
+    password = masked_secret_prompt("Vaultwarden master password: ")
+    if not password:
+        console.print("[yellow]Cancelled.[/yellow]")
+        return 1
+    try:
+        res = vw._run_bw(
+            binary, "unlock", "--passwordenv", "HERMES_BW_MASTER", "--raw", "--nointeraction",
+            extra_env={"HERMES_BW_MASTER": password},
+        )
+    except RuntimeError as exc:
+        console.print(f"[red]bw unlock failed: {_safe_err(exc, password)}[/red]")
+        return 1
+    token = (res.stdout or "").strip()
+    if res.returncode != 0 or not token:
+        err = _safe_err(vw._bw_error_text(res), password, limit=200)
+        if "not logged in" in err.lower():
+            err = "not logged in. Run `bw login` once in a terminal first"
+        console.print(f"[red]bw unlock failed: {err or 'no session key'}[/red]")
+        return 1
+    try:
+        vw_session.write_session(get_hermes_home(), token)
+    except vw_session.SessionStoreError as exc:
+        console.print(f"[red]{escape(str(exc))}[/red]")
+        return 1
+    console.print(
+        "[green]Unlocked.[/green] The session is kept in RAM only and is gone at "
+        "reboot or logout. New Hermes processes read the vault from it; a running "
+        "gateway picks it up with `/vaultwarden reload`."
+    )
+    return 0
+
+
+def cmd_lock(args: argparse.Namespace) -> int:
+    """Drop the stored session and lock ``bw``."""
+    console = Console()
+    cfg = load_config()
+    vw_cfg = (cfg.get("secrets") or {}).get("vaultwarden") or {}
+    removed = vw_session.clear_session(get_hermes_home())
+    binary = vw.find_bw(vw_cfg.get("binary_path"))
+    if binary is not None:
+        try:
+            vw._run_bw(binary, "lock")
+        except RuntimeError:
+            pass
+    console.print("[green]Locked.[/green]" + ("" if removed else " (no stored session)"))
     return 0
 
 

@@ -147,6 +147,8 @@ clears it from `config.yaml`.
 | Command | What it does |
 |---|---|
 | `hermes vaultwarden setup` | Configure authentication and select an item; `--item-id` is preferred |
+| `hermes vaultwarden unlock` | Hidden master-password prompt on the host; the session is kept in a RAM-backed `0600` file (`$XDG_RUNTIME_DIR` or `/dev/shm`), never in `.env`. Refuses when neither exists |
+| `hermes vaultwarden lock` | Delete that session file and run `bw lock` |
 | `hermes vaultwarden status` | Config, binary, server, and bootstrap-variable presence (never values) |
 | `hermes vaultwarden sync` | `bw sync` + fresh orchestrated fetch, dry-run table; `--apply` commits only Vaultwarden-attributed values to the current process |
 | `hermes vaultwarden reset-auth` | Log out only this Hermes profile's isolated `bw` state |
