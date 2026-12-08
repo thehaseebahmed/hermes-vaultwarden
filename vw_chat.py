@@ -87,6 +87,7 @@ def _lock() -> str:
     cfg = _vw_cfg()
     home = get_hermes_home()
     vw_session.clear_session(home)
+    vw.clear_caches(home)
     binary = vw.find_bw(cfg.get("binary_path"))
     if binary is not None:
         try:

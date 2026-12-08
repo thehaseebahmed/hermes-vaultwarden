@@ -1370,6 +1370,11 @@ class VaultwardenSource(SecretSource):
 # ---------------------------------------------------------------------------
 
 
+def clear_caches(home_path: Optional[Path] = None) -> None:
+    """Drop every cached secret and minted session, in memory and on disk."""
+    _reset_cache_for_tests(home_path)
+
+
 def _reset_cache_for_tests(home_path: Optional[Path] = None) -> None:
     _CACHE.clear()
     with _AUTH_LOCK:

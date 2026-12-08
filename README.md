@@ -184,7 +184,7 @@ host (`hermes vaultwarden unlock`) or with Hermes' own masked prompt, then:
 |---|---|
 | `/vaultwarden status` | Locked or unlocked, and the mode. Never prints a value |
 | `/vaultwarden reload` | Re-reads the vault item and exports its fields into the running process. A value the vault supplied earlier is replaced by its rotation; a value set by `.env`, the shell or another source is left alone |
-| `/vaultwarden lock` | Deletes the stored session, runs `bw lock`, and unsets every variable that still holds a value the vault supplied. A variable you set by hand to a different value stays |
+| `/vaultwarden lock` | Deletes the stored session, runs `bw lock`, clears the plaintext cache (`cache_ttl_seconds`), and unsets every variable that still holds a value the vault supplied. A variable you set by hand to a different value stays |
 
 Replies list variable names only. Chat commands follow Hermes' slash-command
 access policy (`allow_admin_from`); without one, anyone who may talk to the bot

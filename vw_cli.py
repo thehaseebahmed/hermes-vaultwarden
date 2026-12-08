@@ -773,6 +773,7 @@ def cmd_lock(args: argparse.Namespace) -> int:
     cfg = load_config()
     vw_cfg = (cfg.get("secrets") or {}).get("vaultwarden") or {}
     removed = vw_session.clear_session(get_hermes_home())
+    vw.clear_caches(get_hermes_home())  # a cached secret must not outlive the lock
     binary = vw.find_bw(vw_cfg.get("binary_path"))
     if binary is not None:
         try:
@@ -790,7 +791,7 @@ def cmd_disable(args: argparse.Namespace) -> int:
                 .setdefault("vaultwarden", {}))
     vw_cfg["enabled"] = False
     save_config(cfg)
-    vw._reset_cache_for_tests()  # drop cached secret values from disk
+    vw.clear_caches()  # drop cached secret values from disk
     console.print(
         "[green]Disabled.[/green]  Vaultwarden secrets will NOT be pulled on the next "
         "Hermes invocation.\n"

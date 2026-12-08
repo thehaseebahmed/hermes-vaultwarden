@@ -191,3 +191,18 @@ def test_builtin_unlock_is_ignored_in_auto_unlock_mode(ramdir, bw, monkeypatch, 
     mint.assert_called_once()
     _argv, get_env = next(c for c in bw if c[0][1:3] == ["get", "item"])
     assert get_env["BW_SESSION"] == "minted"
+
+
+def test_cli_lock_drops_cached_secrets(ramdir, bw, monkeypatch, tmp_path):
+    cfg = {**_CFG, "cache_ttl_seconds": 300}
+    monkeypatch.setattr(cli, "load_config", lambda: {"secrets": {"vaultwarden": dict(cfg)}})
+    sess.write_session(tmp_path, "tok-123")
+    vw.VaultwardenSource().fetch(dict(cfg), tmp_path)
+    reads = lambda: sum(1 for c in bw if c[0][1:3] == ["get", "item"])
+    before = reads()
+
+    cli.cmd_lock(argparse.Namespace())
+    sess.write_session(tmp_path, "tok-123")
+    vw.VaultwardenSource().fetch(dict(cfg), tmp_path)
+
+    assert reads() == before + 1

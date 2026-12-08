@@ -144,3 +144,19 @@ def test_register_adds_the_chat_command():
     ctx.register_command.assert_called_once()
     assert ctx.register_command.call_args.args[0] == "vaultwarden"
     assert callable(ctx.register_command.call_args.args[1])
+
+
+def test_lock_drops_cached_secrets_so_the_next_read_hits_bw(env, tmp_path, monkeypatch):
+    cached_cfg = {**_CFG, "cache_ttl_seconds": 300}
+    monkeypatch.setattr(vw_chat, "load_config",
+                        lambda: {"secrets": {"vaultwarden": copy.deepcopy(cached_cfg)}})
+    vws.write_session(tmp_path, "tok-123")
+    vw.VaultwardenSource().fetch(dict(cached_cfg), tmp_path)
+    reads = lambda: sum(1 for c in env["calls"] if c[1:3] == ["get", "item"])
+    before = reads()
+
+    vw_chat.handle("lock")
+    vws.write_session(tmp_path, "tok-123")  # same token, as after re-unlocking
+    vw.VaultwardenSource().fetch(dict(cached_cfg), tmp_path)
+
+    assert reads() == before + 1
