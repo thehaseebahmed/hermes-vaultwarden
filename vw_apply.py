@@ -9,12 +9,51 @@ into ``os.environ``; it never changes ``override_existing`` semantics.
 
 from __future__ import annotations
 
+import hashlib
 import os
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Set
+from typing import Any, Dict, Iterable, List, Mapping, Set
 
 from agent.secret_sources import registry as secret_registry
+
+
+# name -> SHA-256 of the value the vault last offered in this process.  Digests
+# only: they let `lock` unset a variable still holding the vault's value, and
+# `reload` replace it with a rotated one, without keeping a second plaintext copy
+# and without touching a value somebody set by hand.
+_OFFERED: Dict[str, str] = {}
+_OFFERED_LOCK = threading.Lock()
+
+
+def _digest(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def remember(secrets: Mapping[str, str]) -> None:
+    with _OFFERED_LOCK:
+        _OFFERED.update({name: _digest(value) for name, value in secrets.items()})
+
+
+def _still_vault_supplied(env: Mapping[str, str]) -> List[str]:
+    with _OFFERED_LOCK:
+        return [n for n, d in _OFFERED.items() if n in env and _digest(env[n]) == d]
+
+
+def forget_applied() -> List[str]:
+    """Unset every variable that still holds a value the vault offered; return their names."""
+    names = _still_vault_supplied(os.environ)
+    for name in names:
+        os.environ.pop(name, None)
+    with _OFFERED_LOCK:
+        _OFFERED.clear()
+    return sorted(names)
+
+
+def _reset_for_tests() -> None:
+    with _OFFERED_LOCK:
+        _OFFERED.clear()
 
 
 class StageError(RuntimeError):
@@ -37,6 +76,9 @@ def stage(secrets_cfg: dict, vw_cfg: dict, home: Path) -> Staged:
     orchestrated_vw_cfg["cache_ttl_seconds"] = 0
     orchestrated_cfg["vaultwarden"] = orchestrated_vw_cfg
     staged_env = dict(os.environ)
+    # A value the vault supplied earlier must not block its own rotation.
+    for name in _still_vault_supplied(staged_env):
+        staged_env.pop(name, None)
     report = secret_registry.apply_all(orchestrated_cfg, home, environ=staged_env)
     vw_report = next((sr for sr in report.sources if sr.name == "vaultwarden"), None)
     if vw_report is None:

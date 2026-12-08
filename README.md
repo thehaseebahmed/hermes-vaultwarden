@@ -162,6 +162,23 @@ clears it from `config.yaml`.
 | `hermes vaultwarden reset-auth` | Log out only this Hermes profile's isolated `bw` state |
 | `hermes vaultwarden disable` | Flips `secrets.vaultwarden.enabled` to false and clears the disk cache |
 
+## Chat command
+
+`/vaultwarden status | reload | lock` works from any Hermes chat surface.
+There is no `unlock`: a message cannot be deleted by the plugin, so a master
+password typed into chat would stay in the platform's history. Unlock on the
+host (`hermes vaultwarden unlock`) or with Hermes' own masked prompt, then:
+
+| Command | What it does |
+|---|---|
+| `/vaultwarden status` | Locked or unlocked, and the mode. Never prints a value |
+| `/vaultwarden reload` | Re-reads the vault item and exports its fields into the running process. A value the vault supplied earlier is replaced by its rotation; a value set by `.env`, the shell or another source is left alone |
+| `/vaultwarden lock` | Deletes the stored session, runs `bw lock`, and unsets every variable that still holds a value the vault supplied. A variable you set by hand to a different value stays |
+
+Replies list variable names only. Chat commands follow Hermes' slash-command
+access policy (`allow_admin_from`); without one, anyone who may talk to the bot
+may reload or lock.
+
 ## Config (`secrets.vaultwarden.*` in config.yaml)
 
 | Key | Default | Meaning |

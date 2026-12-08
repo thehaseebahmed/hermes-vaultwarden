@@ -75,8 +75,9 @@ from agent.secret_sources.base import (
 )
 
 try:
-    from . import vw_session
+    from . import vw_apply, vw_session
 except ImportError:  # loaded outside the plugin package (tests, direct import)
+    import vw_apply
     import vw_session
 
 logger = logging.getLogger(__name__)
@@ -1340,6 +1341,7 @@ class VaultwardenSource(SecretSource):
         warnings = [_safe_diagnostic(w, sensitive, session_env, generic=False) for w in warnings]
 
         result.secrets = secrets
+        vw_apply.remember(secrets)
         result.warnings.extend(warnings)
         return result
 
