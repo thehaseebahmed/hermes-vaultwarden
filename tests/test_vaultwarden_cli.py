@@ -319,7 +319,7 @@ def test_sync_apply_does_not_force_override_or_replace_bootstrap(monkeypatch, tm
     real_apply = registry.apply_all
 
     with mock.patch.object(
-        cli.secret_registry, "apply_all", wraps=real_apply
+        registry, "apply_all", wraps=real_apply
     ) as apply_all:
         result = cli.cmd_sync(argparse.Namespace(apply=True))
 

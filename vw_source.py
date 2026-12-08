@@ -50,7 +50,6 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import hashlib
-import importlib
 import json
 import logging
 import threading
@@ -59,6 +58,7 @@ import signal
 import subprocess
 import re
 import shutil
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Mapping, Optional, Tuple
@@ -76,9 +76,8 @@ from agent.secret_sources.base import (
 )
 
 try:
-    from . import vw_apply, vw_session
+    from . import vw_session
 except ImportError:  # loaded outside the plugin package (tests, direct import)
-    import vw_apply
     import vw_session
 
 logger = logging.getLogger(__name__)
@@ -592,15 +591,52 @@ def _hermes_builtin_session() -> str:
     """The token Hermes' Credential Vault holds after the user unlocked Bitwarden in it.
 
     ``agent.vault_backends.unlock`` is not in Hermes' public plugin API, so a
-    missing module or a changed signature turns this off instead of failing.
+    changed signature turns this off instead of failing.  Only an already
+    imported module is consulted: if nothing in this process loaded it,
+    nothing here can have unlocked through it, and startup skips the import.
     It shares ``bw``'s default data directory with interactive mode, so both
     must be logged in to the same server.
     """
-    try:
-        unlock = importlib.import_module("agent.vault_backends.unlock")
-        return str(unlock.get_session_token("bitwarden") or "").strip()
-    except Exception:  # noqa: BLE001 - never block startup on a private import
+    unlock = sys.modules.get("agent.vault_backends.unlock")
+    if unlock is None:
         return ""
+    try:
+        return str(unlock.get_session_token("bitwarden") or "").strip()
+    except Exception:  # noqa: BLE001 - never block startup on a private API
+        return ""
+
+
+def interactive_session(cfg: dict, home_path: Path) -> str:
+    """The session interactive mode uses, newest intent first: an unlock done in
+    this process through Hermes' own Bitwarden prompt, then the RAM-backed file
+    ``hermes vaultwarden unlock`` wrote, then a ``BW_SESSION`` the user exported."""
+    try:
+        session_env = _safe_env_name(cfg.get("session_env"), _DEFAULT_SESSION_ENV, "session_env")
+    except RuntimeError:
+        session_env = _DEFAULT_SESSION_ENV
+    return (
+        _hermes_builtin_session()
+        or vw_session.read_session(home_path)
+        or str(get_source_environment().get(session_env) or "").strip()
+    )
+
+
+def unlock_with_password(
+    binary: Path, password: str, *, env_name: str = "HERMES_BW_MASTER",
+    appdata_dir: Optional[Path] = None,
+) -> str:
+    """``bw unlock --raw`` with the password only in the child's ``env_name``, never argv."""
+    proc = _run_bw(
+        binary, "unlock", "--passwordenv", env_name, "--raw",
+        appdata_dir=appdata_dir, extra_env={env_name: password},
+    )
+    if proc.returncode != 0:
+        err = scrub_ansi(proc.stderr or "").strip()[:_ERR_CAP]
+        raise RuntimeError(f"bw unlock failed: {err}")
+    session = (proc.stdout or "").strip()
+    if not session:
+        raise RuntimeError("bw unlock --raw returned an empty session token")
+    return session
 
 
 def mint_session(
@@ -691,22 +727,10 @@ def mint_session(
             err = _bw_error_text(proc)
             raise RuntimeError(f"bw API-key login failed: {err}")
 
-    proc = _run_bw(
-        binary,
-        "unlock",
-        "--passwordenv",
-        master_password_env,
-        "--raw",
-        appdata_dir=appdata_dir,
-        extra_env={master_password_env: credentials[master_password_env]},
+    return unlock_with_password(
+        binary, credentials[master_password_env],
+        env_name=master_password_env, appdata_dir=appdata_dir,
     )
-    if proc.returncode != 0:
-        err = scrub_ansi(proc.stderr or "").strip()[:_ERR_CAP]
-        raise RuntimeError(f"bw unlock failed: {err}")
-    session = (proc.stdout or "").strip()
-    if not session:
-        raise RuntimeError("bw unlock --raw returned an empty session token")
-    return session
 
 
 def fetch_vaultwarden_secrets(
@@ -1194,12 +1218,7 @@ class VaultwardenSource(SecretSource):
         # In auto_unlock mode the env token is never used: bw reads the
         # isolated profile dir, and a leftover BW_SESSION from .env was
         # issued for a different state dir (or a previous unlock).
-        # Interactive mode, newest intent first: an unlock done in this process
-        # through Hermes' own Bitwarden prompt, then the RAM-backed file
-        # `hermes vaultwarden unlock` wrote, then a BW_SESSION the user exported.
-        session = "" if auto_unlock else (
-            _hermes_builtin_session() or vw_session.read_session(home_path) or env_session
-        )
+        session = "" if auto_unlock else interactive_session(cfg, home_path)
         if auto_unlock and env_session:
             result.warnings.append(
                 f"auto_unlock: ignoring {session_env} from the environment; "
@@ -1360,7 +1379,7 @@ class VaultwardenSource(SecretSource):
         warnings = [_safe_diagnostic(w, sensitive, session_env, generic=False) for w in warnings]
 
         result.secrets = secrets
-        vw_apply.remember(secrets)
+        _remember_offered(secrets)
         result.warnings.extend(warnings)
         return result
 
@@ -1370,15 +1389,64 @@ class VaultwardenSource(SecretSource):
 # ---------------------------------------------------------------------------
 
 
+# name -> SHA-256 of the value the vault last offered in this process.  Digests
+# only: they let `lock` unset a variable still holding the vault's value, and a
+# reload replace it with a rotated one, without keeping a second plaintext copy
+# and without touching a value somebody set by hand to something else.
+_OFFERED: Dict[str, str] = {}
+_OFFERED_LOCK = threading.Lock()
+
+
+def _digest(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def _remember_offered(secrets: Mapping[str, str]) -> None:
+    with _OFFERED_LOCK:
+        _OFFERED.update({name: _digest(value) for name, value in secrets.items()})
+
+
+def vault_supplied(env: Mapping[str, str]) -> List[str]:
+    """Names in ``env`` that still hold the value the vault last offered."""
+    with _OFFERED_LOCK:
+        return sorted(n for n, d in _OFFERED.items() if n in env and _digest(env[n]) == d)
+
+
+def lock(cfg: dict, home_path: Path) -> Tuple[bool, List[str]]:
+    """Close every way back into the vault for this profile.
+
+    Deletes the RAM-backed session, unsets the variables that still hold a
+    vault value, drops cached secrets and minted sessions, forgets Hermes'
+    in-process Bitwarden token and runs ``bw lock``.  Returns whether a session
+    file was removed and the names unset.
+    """
+    removed = vw_session.clear_session(home_path)
+    unset = vault_supplied(os.environ)
+    for name in unset:
+        os.environ.pop(name, None)
+    clear_caches(home_path)
+    builtin = sys.modules.get("agent.vault_backends.unlock")
+    if builtin is not None:
+        try:
+            builtin.lock("bitwarden")
+        except Exception:  # noqa: BLE001 - private API; bw lock below still applies
+            pass
+    binary = find_bw(cfg.get("binary_path"))
+    if binary is not None:
+        try:
+            _run_bw(binary, "lock")
+        except RuntimeError:
+            pass
+    return removed, unset
+
+
 def clear_caches(home_path: Optional[Path] = None) -> None:
-    """Drop every cached secret and minted session, in memory and on disk."""
-    _reset_cache_for_tests(home_path)
-
-
-def _reset_cache_for_tests(home_path: Optional[Path] = None) -> None:
+    """Drop cached secrets, minted sessions and the record of offered values."""
     _CACHE.clear()
     with _AUTH_LOCK:
         for profile in {key[0] for key in _AUTH_SESSIONS} | set(_AUTH_GENERATIONS):
             _AUTH_GENERATIONS[profile] = _AUTH_GENERATIONS.get(profile, 0) + 1
         _AUTH_SESSIONS.clear()
     _DISK_CACHE.clear(home_path)
+    with _OFFERED_LOCK:
+        _OFFERED.clear()

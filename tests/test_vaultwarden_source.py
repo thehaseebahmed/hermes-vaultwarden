@@ -1132,7 +1132,7 @@ class TestDiskCache:
         assert not vw._disk_cache_path(tmp_path).exists()
         assert not vw._CACHE
 
-    def test_reset_cache_for_tests_clears_both_layers(self, tmp_path):
+    def testclear_caches_clears_both_layers(self, tmp_path):
         with mock.patch("subprocess.run", return_value=_make_ok_proc()):
             vw.fetch_vaultwarden_secrets(
                 session=_FAKE_SESSION,
@@ -1143,7 +1143,7 @@ class TestDiskCache:
                 home_path=tmp_path,
             )
         assert vw._CACHE
-        vw._reset_cache_for_tests(tmp_path)
+        vw.clear_caches(tmp_path)
         assert not vw._CACHE
         assert not vw._disk_cache_path(tmp_path).exists()
 

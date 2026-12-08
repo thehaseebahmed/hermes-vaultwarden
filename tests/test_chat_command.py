@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -11,7 +12,6 @@ from unittest import mock
 import pytest
 from agent.secret_sources import registry
 
-import vw_apply
 import vw_chat
 import vw_session as vws
 import vw_source as vw
@@ -36,7 +36,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv(_NAME, "x")
     monkeypatch.delenv(_NAME)  # monkeypatch restores it after the test
     vw._CACHE.clear()
-    vw_apply._reset_for_tests()
+    vw.clear_caches()
     registry._reset_registry_for_tests()
     registry.register_source(vw.VaultwardenSource())
 
@@ -55,7 +55,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(vw_chat, "get_hermes_home", lambda: tmp_path)
     yield state
     registry._reset_registry_for_tests()
-    vw_apply._reset_for_tests()
+    vw.clear_caches()
 
 
 def test_unlock_then_chat_reload_exports_vault_fields(env, tmp_path):
@@ -126,12 +126,9 @@ def test_chat_cannot_unlock_with_a_password(env):
 
 
 def test_register_adds_the_chat_command():
-    import importlib
-
-    import importlib.util
+    root = Path(__file__).resolve().parent.parent
     spec = importlib.util.spec_from_file_location(
-        "vw_plugin_pkg", Path(__file__).resolve().parent.parent / "__init__.py",
-        submodule_search_locations=[str(Path(__file__).resolve().parent.parent)],
+        "vw_plugin_pkg", root / "__init__.py", submodule_search_locations=[str(root)]
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

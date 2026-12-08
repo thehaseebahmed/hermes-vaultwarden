@@ -57,7 +57,7 @@ def test_output_cap(monkeypatch):
 
 @pytest.fixture
 def rig(tmp_path, monkeypatch):
-    vw._reset_cache_for_tests(tmp_path)
+    vw.clear_caches(tmp_path)
     env = {}
     monkeypatch.setattr(vw, "get_source_environment", lambda: env)
     monkeypatch.setattr(vw, "find_bw", lambda *_: Path("/bin/bw"))
@@ -140,7 +140,7 @@ def test_ignored_outside_auto_unlock(rig, monkeypatch):
 def test_master_password_reaches_bw_unlock_child_only(tmp_path, monkeypatch):
     # Real mint_session: the helper's password is handed to `bw unlock` via the
     # child env, never through argv or os.environ.
-    vw._reset_cache_for_tests(tmp_path)
+    vw.clear_caches(tmp_path)
     monkeypatch.setattr(vw, "get_source_environment", lambda: {})
     monkeypatch.setattr(vw, "find_bw", lambda *_: Path("/bin/bw"))
     proc = lambda out="", code=0: SimpleNamespace(stdout=out, stderr="", returncode=code)

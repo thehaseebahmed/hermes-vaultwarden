@@ -21,7 +21,6 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 
-from agent.secret_sources import registry as secret_registry
 from agent.secret_sources.base import is_valid_env_name, run_secret_cli
 from hermes_cli.config import load_config, save_config
 from hermes_cli.secret_prompt import masked_secret_prompt
@@ -195,8 +194,7 @@ def cmd_setup(args: argparse.Namespace) -> int:
         session_env0 = secrets_cfg.get("session_env", "BW_SESSION")
         if not args.auto_unlock and not (
             (args.session or "").strip()
-            or os.environ.get(session_env0, "").strip()
-            or vw_session.read_session(get_hermes_home())
+            or vw.interactive_session(secrets_cfg, get_hermes_home())
         ):
             missing.append(
                 f"--session, {session_env0}, a prior `hermes vaultwarden unlock`, "
@@ -296,11 +294,7 @@ def cmd_setup(args: argparse.Namespace) -> int:
         console.print("  [green]✓[/green] API-key login and in-memory unlock succeeded")
     else:
         home = get_hermes_home()
-        session = (
-            (args.session or "").strip()
-            or os.environ.get(session_env, "").strip()
-            or vw_session.read_session(home)
-        )
+        session = (args.session or "").strip() or vw.interactive_session(secrets_cfg, home)
         if not session:
             console.print("  The vault is locked; unlocking it now.")
             if cmd_unlock(argparse.Namespace()) != 0:
@@ -525,9 +519,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     session_env = vw_cfg.get("session_env", "BW_SESSION")
     item_name, item_error = vw.resolve_item_name(vw_cfg)
     item_raw = str(vw_cfg.get("item_id") or vw_cfg.get("item_name") or "").strip()
-    session_set = bool(os.environ.get(session_env)) or bool(
-        vw_session.read_session(get_hermes_home())
-    )
+    session_set = bool(vw.interactive_session(vw_cfg, get_hermes_home()))
     plugin_enabled = "vaultwarden" in (
         (cfg.get("plugins") or {}).get("enabled") or []
     )
@@ -621,8 +613,6 @@ def cmd_sync(args: argparse.Namespace) -> int:
         )
         return 1
 
-    session_env = vw_cfg.get("session_env", "BW_SESSION")
-
     # Same resolution as fetch(): item_id first, ${VAR} refs expanded.
     _item_name, item_error = vw.resolve_item_name(vw_cfg)
     if item_error:
@@ -637,10 +627,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
     # In auto_unlock mode fetch() mints the session itself (and ignores any
     # env token); minting here too would unlock twice per command.
     auto_unlock = bool(vw_cfg.get("auto_unlock"))
-    session = (
-        vw_session.read_session(get_hermes_home())
-        or os.environ.get(session_env, "").strip()
-    )
+    session = vw.interactive_session(vw_cfg, get_hermes_home())
     if not session and not auto_unlock:
         console.print("[red]The vault is locked. Run `hermes vaultwarden unlock`.[/red]")
         return 1
@@ -656,7 +643,6 @@ def cmd_sync(args: argparse.Namespace) -> int:
         console.print(f"[red]{escape(str(exc))}[/red]")
         return 1
     report, vw_report = staged.report, staged.vw_report
-    orchestrated_cfg, staged_env = staged.orchestrated_cfg, staged.staged_env
 
     for warning in vw_report.result.warnings:
         console.print(f"[yellow]warning:[/yellow] {warning}")
@@ -670,7 +656,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
         console.print("[yellow]No usable fields in vault item.[/yellow]")
         return 0
 
-    preserve_raw = orchestrated_cfg.get("preserve_existing")
+    preserve_raw = secrets_cfg.get("preserve_existing") if isinstance(secrets_cfg, dict) else None
     preserve = {
         name.strip()
         for name in preserve_raw
@@ -740,19 +726,12 @@ def cmd_unlock(args: argparse.Namespace) -> int:
         console.print("[yellow]Cancelled.[/yellow]")
         return 1
     try:
-        res = vw._run_bw(
-            binary, "unlock", "--passwordenv", "HERMES_BW_MASTER", "--raw", "--nointeraction",
-            extra_env={"HERMES_BW_MASTER": password},
-        )
+        token = vw.unlock_with_password(binary, password)
     except RuntimeError as exc:
-        console.print(f"[red]bw unlock failed: {_safe_err(exc, password)}[/red]")
-        return 1
-    token = (res.stdout or "").strip()
-    if res.returncode != 0 or not token:
-        err = _safe_err(vw._bw_error_text(res), password, limit=200)
+        err = _safe_err(exc, password, limit=200)
         if "not logged in" in err.lower():
             err = "not logged in. Run `bw login` once in a terminal first"
-        console.print(f"[red]bw unlock failed: {err or 'no session key'}[/red]")
+        console.print(f"[red]{err}[/red]")
         return 1
     try:
         vw_session.write_session(get_hermes_home(), token)
@@ -768,19 +747,10 @@ def cmd_unlock(args: argparse.Namespace) -> int:
 
 
 def cmd_lock(args: argparse.Namespace) -> int:
-    """Drop the stored session and lock ``bw``."""
-    console = Console()
-    cfg = load_config()
-    vw_cfg = (cfg.get("secrets") or {}).get("vaultwarden") or {}
-    removed = vw_session.clear_session(get_hermes_home())
-    vw.clear_caches(get_hermes_home())  # a cached secret must not outlive the lock
-    binary = vw.find_bw(vw_cfg.get("binary_path"))
-    if binary is not None:
-        try:
-            vw._run_bw(binary, "lock")
-        except RuntimeError:
-            pass
-    console.print("[green]Locked.[/green]" + ("" if removed else " (no stored session)"))
+    """Drop the stored session, cached secrets and the bw unlock."""
+    vw_cfg = (load_config().get("secrets") or {}).get("vaultwarden") or {}
+    removed, _unset = vw.lock(vw_cfg, get_hermes_home())
+    Console().print("[green]Locked.[/green]" + ("" if removed else " (no stored session)"))
     return 0
 
 

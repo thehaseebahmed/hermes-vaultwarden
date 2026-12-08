@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
-import os
 import stat
+import sys
 from pathlib import Path
 from unittest import mock
 
@@ -145,8 +146,6 @@ def test_existing_env_session_still_fetches(ramdir, bw, monkeypatch, tmp_path):
 
 
 def _builtin(monkeypatch, token):
-    import importlib
-
     unlock = importlib.import_module("agent.vault_backends.unlock")
     monkeypatch.setattr(unlock, "get_session_token", lambda backend: token if backend == "bitwarden" else None)
 
@@ -164,8 +163,6 @@ def test_fetch_uses_hermes_builtin_bitwarden_unlock(ramdir, bw, monkeypatch, tmp
 
 
 def test_fetch_without_builtin_unlock_module_falls_back(ramdir, bw, monkeypatch, tmp_path):
-    import sys
-
     monkeypatch.setitem(sys.modules, "agent.vault_backends.unlock", None)
     sess.write_session(tmp_path, "tok-123")
 

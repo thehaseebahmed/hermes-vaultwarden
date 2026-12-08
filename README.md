@@ -167,7 +167,7 @@ clears it from `config.yaml`.
 |---|---|
 | `hermes vaultwarden setup` | Configure authentication and select an item; `--item-id` is preferred |
 | `hermes vaultwarden unlock` | Hidden master-password prompt on the host; the session is kept in a RAM-backed `0600` file (`$XDG_RUNTIME_DIR` or `/dev/shm`), never in `.env`. Refuses when neither exists |
-| `hermes vaultwarden lock` | Delete that session file and run `bw lock` |
+| `hermes vaultwarden lock` | Delete that session file, clear cached secrets, forget Hermes' own in-process Bitwarden unlock and run `bw lock` |
 | `hermes vaultwarden status` | Config, binary, server, and bootstrap-variable presence (never values) |
 | `hermes vaultwarden sync` | `bw sync` + fresh orchestrated fetch, dry-run table; `--apply` commits only Vaultwarden-attributed values to the current process |
 | `hermes vaultwarden reset-auth` | Log out only this Hermes profile's isolated `bw` state |
@@ -184,7 +184,7 @@ host (`hermes vaultwarden unlock`) or with Hermes' own masked prompt, then:
 |---|---|
 | `/vaultwarden status` | Locked or unlocked, and the mode. Never prints a value |
 | `/vaultwarden reload` | Re-reads the vault item and exports its fields into the running process. A value the vault supplied earlier is replaced by its rotation; a value set by `.env`, the shell or another source is left alone |
-| `/vaultwarden lock` | Deletes the stored session, runs `bw lock`, clears the plaintext cache (`cache_ttl_seconds`), and unsets every variable that still holds a value the vault supplied. A variable you set by hand to a different value stays |
+| `/vaultwarden lock` | Deletes the stored session, forgets Hermes' own Bitwarden unlock, runs `bw lock`, clears the plaintext cache (`cache_ttl_seconds`), and unsets every variable that still holds a value the vault supplied. A variable you set by hand to a different value stays |
 
 Replies list variable names only. Chat commands follow Hermes' slash-command
 access policy (`allow_admin_from`); without one, anyone who may talk to the bot

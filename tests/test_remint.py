@@ -4,7 +4,7 @@ import vw_source as vw
 
 
 def test_proven_session_is_reused(tmp_path):
-    vw._reset_cache_for_tests(tmp_path)
+    vw.clear_caches(tmp_path)
     cfg = {"auto_unlock": True, "item_name": "x", "server_url": "https://example.test"}
     with patch.object(vw, "find_bw", return_value=Path("/bin/bw")), \
          patch.object(vw, "mint_session", return_value="session-one") as mint, \
@@ -24,7 +24,7 @@ from agent.secret_sources.base import ErrorKind
 
 @pytest.fixture
 def rig(tmp_path, monkeypatch):
-    vw._reset_cache_for_tests(tmp_path)
+    vw.clear_caches(tmp_path)
     env = {"BW_SESSION": "ambient-token", "BW_CLIENTID": "client-id", "BW_CLIENTSECRET": "client-secret", "BW_MASTER_PASSWORD": " password "}
     monkeypatch.setattr(vw, "get_source_environment", lambda: env)
     find = patch.object(vw, "find_bw", return_value=Path("/bin/bw")).start()
@@ -140,7 +140,7 @@ def test_reset_auth_evicts_only_target_even_on_failure(rig, monkeypatch, code, e
 def test_real_subprocess_sequence_reuses_session_without_mint(tmp_path, monkeypatch):
     import json
     from unittest.mock import Mock
-    vw._reset_cache_for_tests(tmp_path)
+    vw.clear_caches(tmp_path)
     monkeypatch.setattr(vw, 'get_source_environment', lambda: {'BW_CLIENTID': 'id', 'BW_CLIENTSECRET': 'secret', 'BW_MASTER_PASSWORD': ' password ', 'BW_SESSION': 'old-env'})
     monkeypatch.setattr(vw, 'find_bw', lambda *_: Path('/bin/bw'))
     proc = lambda out='', code=0, err='': SimpleNamespace(stdout=out, stderr=err, returncode=code)
@@ -269,7 +269,7 @@ def test_concurrent_recoveries_publish_at_most_one_proven_token(rig):
 def test_logout_recovery_real_sequence(tmp_path, monkeypatch):
     import json
     from unittest.mock import Mock
-    vw._reset_cache_for_tests(tmp_path)
+    vw.clear_caches(tmp_path)
     monkeypatch.setattr(vw, 'get_source_environment', lambda: {'BW_CLIENTID': 'cid', 'BW_CLIENTSECRET': 'csecret', 'BW_MASTER_PASSWORD': 'passphrase'})
     monkeypatch.setattr(vw, 'find_bw', lambda *_: Path('/bin/bw'))
     proc = lambda out='', code=0, err='': SimpleNamespace(stdout=out, stderr=err, returncode=code)
@@ -289,7 +289,7 @@ def test_recent_sync_sequence_skips_network(tmp_path, monkeypatch):
     import json
     from datetime import datetime, timezone
     from unittest.mock import Mock
-    vw._reset_cache_for_tests(tmp_path)
+    vw.clear_caches(tmp_path)
     monkeypatch.setattr(vw, 'get_source_environment', lambda: {'BW_CLIENTID': 'cid', 'BW_CLIENTSECRET': 'csecret', 'BW_MASTER_PASSWORD': 'passphrase'})
     monkeypatch.setattr(vw, 'find_bw', lambda *_: Path('/bin/bw'))
     proc = lambda out='': SimpleNamespace(stdout=out, stderr='', returncode=0)
@@ -303,7 +303,7 @@ def test_recent_sync_sequence_skips_network(tmp_path, monkeypatch):
 def test_gate_off_real_process_mints_each_time_and_never_retries(tmp_path, monkeypatch):
     import json
     from unittest.mock import Mock
-    vw._reset_cache_for_tests(tmp_path)
+    vw.clear_caches(tmp_path)
     monkeypatch.setattr(vw, 'get_source_environment', lambda: {'BW_CLIENTID': 'cid', 'BW_CLIENTSECRET': 'csecret', 'BW_MASTER_PASSWORD': 'passphrase'})
     monkeypatch.setattr(vw, 'find_bw', lambda *_: Path('/bin/bw'))
     proc = lambda out='', code=0, err='': SimpleNamespace(stdout=out, stderr=err, returncode=code)
@@ -370,7 +370,7 @@ def test_reset_fences_fetch_during_logout(rig, monkeypatch, outcome):
 @pytest.mark.parametrize('label,session_env', [('BW_SESSION', 'BW_SESSION'), ('MY_SESSION', 'BW_SESSION'), ('CUSTOM_TOKEN', 'CUSTOM_TOKEN'), ('session', 'BW_SESSION'), ('--session ', 'BW_SESSION')])
 def test_failed_get_stdout_redacts_unknown_session(tmp_path, monkeypatch, label, session_env):
     from unittest.mock import Mock
-    vw._reset_cache_for_tests(tmp_path)
+    vw.clear_caches(tmp_path)
     monkeypatch.setattr(vw, 'get_source_environment', lambda: {session_env: 'known-session'})
     monkeypatch.setattr(vw, 'find_bw', lambda *_: Path('/bin/bw'))
     proc = lambda out='', code=0: SimpleNamespace(stdout=out, stderr='', returncode=code)
