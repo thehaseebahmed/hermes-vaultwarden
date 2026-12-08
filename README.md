@@ -115,23 +115,31 @@ If the Vaultwarden endpoint uses a private CA, set `NODE_EXTRA_CA_CERTS` to its
 PEM certificate path. The plugin passes only that standard trust-path variable
 to `bw`; it never disables TLS verification.
 
-### Interactive session
+### Interactive session (default; auto-login stays off)
 
-Existing interactive behavior remains supported:
+The user unlocks the vault; nothing unlocks it on its own.
 
 ```bash
 bw config server https://your-vaultwarden.example.com
-bw login
-export BW_SESSION=$(bw unlock --raw)
+bw login                              # once
+hermes vaultwarden unlock             # hidden master-password prompt
 hermes vaultwarden setup --item-id '<vault-item-uuid>'
 ```
 
-The setup command takes the token from `--session`, then `BW_SESSION`, and
-otherwise prompts for it (hidden input). In this mode the token is stored in
-the Hermes `.env` so the gateway and later processes can use it, and
-`override_existing` defaults to `true` (vault values win over `.env`), as
-before auto-unlock existed. `bw` honours a relocated `BITWARDENCLI_APPDATA_DIR`
-in this mode.
+`unlock` runs `bw unlock --passwordenv` (the password reaches only that child's
+environment) and keeps the resulting session in a `0600` file under
+`$XDG_RUNTIME_DIR` or `/dev/shm`: RAM-backed, gone at reboot or logout, and not
+part of any backup of `$HERMES_HOME`. If neither directory exists, `unlock`
+refuses rather than writing the session to disk. `hermes vaultwarden lock`
+deletes it and runs `bw lock`.
+
+Setup never writes `BW_SESSION` to `.env`. It takes a session from `--session`
+(which goes to the same RAM-backed file), an exported `BW_SESSION`, or a prior
+`unlock`; with none, it runs `unlock` for you. An existing `BW_SESSION` in
+`.env` from an older setup is still read, but you can delete it.
+
+After a reboot the gateway starts locked: run `hermes vaultwarden unlock`, then
+reload (below).
 
 Secrets are read from **one vault item's custom fields** — name each
 field after the env var it should set (e.g. `OPENROUTER_API_KEY`).
@@ -159,7 +167,7 @@ clears it from `config.yaml`.
 | Key | Default | Meaning |
 |---|---|---|
 | `enabled` | `false` | Master switch |
-| `session_env` | `BW_SESSION` | Env var holding the `bw unlock --raw` token |
+| `session_env` | `BW_SESSION` | Env var holding a `bw unlock --raw` token you exported yourself; the RAM-backed session from `unlock` is read first |
 | `auto_unlock` | `false` | Mint a memory-only session from personal API-key credentials (`session_env` is then ignored) |
 | `remint_on_auth_expired` | `true` | Reuse proven in-memory auto-unlock sessions and retry once after expiry |
 | `credentials_command` | `""` | Auto-unlock helper printing `KEY=VALUE` credential lines (e.g. `secret-tool lookup`); fills names missing from the environment, in memory only |

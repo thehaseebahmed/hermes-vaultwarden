@@ -23,7 +23,7 @@ from typing import List, Optional
 
 from agent.secret_sources import registry as secret_registry
 from agent.secret_sources.base import is_valid_env_name, run_secret_cli
-from hermes_cli.config import get_env_path, load_config, save_config, save_env_value
+from hermes_cli.config import load_config, save_config
 from hermes_cli.secret_prompt import masked_secret_prompt
 from hermes_constants import get_hermes_home
 from rich.console import Console
@@ -156,7 +156,8 @@ def cmd_setup(args: argparse.Namespace) -> int:
             "  Native x64 binary:  https://bitwarden.com/help/cli/\n"
             "    → chmod +x bw && mv bw ~/.local/bin/\n"
             "    → ARM64 users: use npm instead of the native binary\n\n"
-            "For interactive use, export a session from [cyan]bw unlock --raw[/cyan].\n"
+            "For interactive use, unlock with [cyan]hermes vaultwarden unlock[/cyan]\n"
+            "(the session stays in RAM, never in .env).\n"
             "For unattended use, provide a personal API key and master password as\n"
             "[cyan]BW_CLIENTID[/cyan], [cyan]BW_CLIENTSECRET[/cyan], and "
             "[cyan]BW_MASTER_PASSWORD[/cyan].\n\n"
@@ -193,9 +194,14 @@ def cmd_setup(args: argparse.Namespace) -> int:
         missing = []
         session_env0 = secrets_cfg.get("session_env", "BW_SESSION")
         if not args.auto_unlock and not (
-            (args.session or "").strip() or os.environ.get(session_env0, "").strip()
+            (args.session or "").strip()
+            or os.environ.get(session_env0, "").strip()
+            or vw_session.read_session(get_hermes_home())
         ):
-            missing.append(f"--session (or {session_env0}) or --auto-unlock")
+            missing.append(
+                f"--session, {session_env0}, a prior `hermes vaultwarden unlock`, "
+                "or --auto-unlock"
+            )
         if args.auto_unlock and not (args.server_url and args.server_url.strip()):
             missing.append("--server-url")
         if not ((args.item_id and args.item_id.strip()) or (args.item_name and args.item_name.strip())):
@@ -209,8 +215,8 @@ def cmd_setup(args: argparse.Namespace) -> int:
                 "      --server-url https://vault.example.com \\\n"
                 "      --item-id '<vault-item-id>'\n"
                 "  or:\n"
-                "    hermes vaultwarden setup --session '<bw-session-token>' \\\n"
-                "      --item-id '<vault-item-id>'"
+                "    hermes vaultwarden unlock   (once, on the host)\n"
+                "    hermes vaultwarden setup --item-id '<vault-item-id>'"
             )
             return 1
 
@@ -289,22 +295,29 @@ def cmd_setup(args: argparse.Namespace) -> int:
             return 1
         console.print("  [green]✓[/green] API-key login and in-memory unlock succeeded")
     else:
-        session = (args.session or "").strip() or os.environ.get(session_env, "").strip()
+        home = get_hermes_home()
+        session = (
+            (args.session or "").strip()
+            or os.environ.get(session_env, "").strip()
+            or vw_session.read_session(home)
+        )
         if not session:
-            console.print(
-                "  Obtain it with: [cyan]export BW_SESSION=$(bw unlock --raw)[/cyan]"
-            )
-            session = masked_secret_prompt(
-                f"  Paste session token ({session_env}): "
-            ).strip()
+            console.print("  The vault is locked; unlocking it now.")
+            if cmd_unlock(argparse.Namespace()) != 0:
+                return 1
+            session = vw_session.read_session(home)
+        elif (args.session or "").strip():
+            # A token handed in by flag goes to the RAM-backed store, never to .env.
+            try:
+                vw_session.write_session(home, session)
+                console.print("  [green]✓[/green] session kept in RAM only")
+            except vw_session.SessionStoreError as exc:
+                console.print(
+                    f"  [yellow]Used for this setup only: {escape(str(exc))}[/yellow]"
+                )
         if not session:
-            console.print("  [red]Empty session token, aborting.[/red]")
+            console.print("  [red]No session, aborting.[/red]")
             return 1
-        # Session mode: the gateway and later processes read the token from
-        # .env, exactly as before auto_unlock existed.
-        save_env_value(session_env, session)
-        os.environ[session_env] = session
-        console.print(f"  [green]✓[/green] stored in {get_env_path()} as {session_env}")
 
     # ------------------------------------------------------------------ item
     console.print()
@@ -512,7 +525,9 @@ def cmd_status(args: argparse.Namespace) -> int:
     session_env = vw_cfg.get("session_env", "BW_SESSION")
     item_name, item_error = vw.resolve_item_name(vw_cfg)
     item_raw = str(vw_cfg.get("item_id") or vw_cfg.get("item_name") or "").strip()
-    session_set = bool(os.environ.get(session_env))
+    session_set = bool(os.environ.get(session_env)) or bool(
+        vw_session.read_session(get_hermes_home())
+    )
     plugin_enabled = "vaultwarden" in (
         (cfg.get("plugins") or {}).get("enabled") or []
     )
@@ -586,9 +601,9 @@ def cmd_status(args: argparse.Namespace) -> int:
         console.print("\n  Run [cyan]hermes vaultwarden setup[/cyan] to enable.")
     elif not session_set and not auto_unlock:
         console.print(
-            f"\n  [yellow]Enabled but {session_env} is not set — Hermes will skip "
+            "\n  [yellow]Enabled but the vault is locked — Hermes will skip "
             "Vaultwarden and warn on next startup.[/yellow]\n"
-            "  Unlock: [cyan]export BW_SESSION=$(bw unlock --raw)[/cyan]"
+            "  Unlock: [cyan]hermes vaultwarden unlock[/cyan]"
         )
     elif item_error:
         console.print(f"\n  [yellow]Enabled but {item_error}[/yellow]")
@@ -622,9 +637,12 @@ def cmd_sync(args: argparse.Namespace) -> int:
     # In auto_unlock mode fetch() mints the session itself (and ignores any
     # env token); minting here too would unlock twice per command.
     auto_unlock = bool(vw_cfg.get("auto_unlock"))
-    session = os.environ.get(session_env, "").strip()
+    session = (
+        vw_session.read_session(get_hermes_home())
+        or os.environ.get(session_env, "").strip()
+    )
     if not session and not auto_unlock:
-        console.print(f"[red]{session_env} is not set.[/red]")
+        console.print("[red]The vault is locked. Run `hermes vaultwarden unlock`.[/red]")
         return 1
 
     console.print("[dim]Syncing vault from server…[/dim]")
@@ -776,7 +794,7 @@ def cmd_disable(args: argparse.Namespace) -> int:
     console.print(
         "[green]Disabled.[/green]  Vaultwarden secrets will NOT be pulled on the next "
         "Hermes invocation.\n"
-        "  Your session token is left in .env — remove it manually if desired."
+        "  A stored session is left in place — run `hermes vaultwarden lock` to drop it."
     )
     return 0
 

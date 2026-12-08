@@ -71,7 +71,7 @@ sequenceDiagram
 ## Steps
 1. **Preparatory refactor: pull the staged apply out of `cmd_sync`.** Prepares: 4. After: none. Layers: Staged apply. Check: the existing `test_sync_*` tests, green before and after. Done.
 2. **Host unlock and lock through a RAM-backed session file that fetch reads.** Goals: G1, G2, G6. After: none. Layers: Session store, Secret source, CLI, Docs. Check: "test_unlock_writes_private_session_that_fetch_uses", "test_lock_removes_session", "test_unlock_refuses_without_ram_backed_dir", "test_fetch_without_any_session_does_not_auto_unlock", red then green. Done.
-3. **Setup stops writing `BW_SESSION` to `.env`.** Goals: G3. After: 2. Layers: CLI, Docs. Check: "test_setup_session_mode_never_writes_env" (replaces `test_setup_session_flag_is_saved_to_env`), plus a test that an existing `BW_SESSION` still fetches, red then green.
+3. **Setup stops writing `BW_SESSION` to `.env`.** Goals: G3. After: 2. Layers: CLI, Docs. Check: "test_setup_session_mode_never_writes_env" (replaces `test_setup_session_flag_is_saved_to_env`), plus a test that an existing `BW_SESSION` still fetches, red then green. Done.
 4. **Chat `/vaultwarden status|reload|lock`.** Goals: G4. After: 1, 2. Layers: Chat command, Staged apply, Plugin registration, Docs. Check: F1's and F2's tests, red then green.
 5. **Hermes' built-in Bitwarden unlock token feeds fetch.** Goals: G5. After: 2. Layers: Secret source, Docs. Check: F3's test, plus "test_fetch_without_builtin_unlock_module_falls_back", red then green.
 

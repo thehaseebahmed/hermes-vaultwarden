@@ -61,7 +61,7 @@ def bw(monkeypatch, tmp_path):
 def test_unlock_writes_private_session_that_fetch_uses(ramdir, bw, monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "masked_secret_prompt", lambda *_a, **_k: "master-pw")
     saved_env = []
-    monkeypatch.setattr(cli, "save_env_value", lambda *a: saved_env.append(a))
+    monkeypatch.setattr("hermes_cli.config.save_env_value", lambda *a: saved_env.append(a))
 
     assert cli.cmd_unlock(argparse.Namespace()) == 0
 
@@ -132,3 +132,13 @@ def test_fetch_without_any_session_does_not_auto_unlock(ramdir, bw, monkeypatch,
     assert "hermes vaultwarden unlock" in result.error
     mint.assert_not_called()
     assert "auto_unlock" not in _CFG
+
+
+def test_existing_env_session_still_fetches(ramdir, bw, monkeypatch, tmp_path):
+    monkeypatch.setenv("BW_SESSION", "legacy-token")
+
+    result = vw.VaultwardenSource().fetch(dict(_CFG), tmp_path)
+
+    assert result.ok, result.error
+    _argv, get_env = next(c for c in bw if c[0][1:3] == ["get", "item"])
+    assert get_env["BW_SESSION"] == "legacy-token"
