@@ -142,3 +142,52 @@ def test_existing_env_session_still_fetches(ramdir, bw, monkeypatch, tmp_path):
     assert result.ok, result.error
     _argv, get_env = next(c for c in bw if c[0][1:3] == ["get", "item"])
     assert get_env["BW_SESSION"] == "legacy-token"
+
+
+def _builtin(monkeypatch, token):
+    import importlib
+
+    unlock = importlib.import_module("agent.vault_backends.unlock")
+    monkeypatch.setattr(unlock, "get_session_token", lambda backend: token if backend == "bitwarden" else None)
+
+
+def test_fetch_uses_hermes_builtin_bitwarden_unlock(ramdir, bw, monkeypatch, tmp_path):
+    _builtin(monkeypatch, "builtin-tok")
+    sess.write_session(tmp_path, "tok-123")  # the built-in unlock is the newer intent
+    monkeypatch.setenv("BW_SESSION", "legacy-token")
+
+    result = vw.VaultwardenSource().fetch(dict(_CFG), tmp_path)
+
+    assert result.ok, result.error
+    _argv, get_env = next(c for c in bw if c[0][1:3] == ["get", "item"])
+    assert get_env["BW_SESSION"] == "builtin-tok"
+
+
+def test_fetch_without_builtin_unlock_module_falls_back(ramdir, bw, monkeypatch, tmp_path):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "agent.vault_backends.unlock", None)
+    sess.write_session(tmp_path, "tok-123")
+
+    result = vw.VaultwardenSource().fetch(dict(_CFG), tmp_path)
+
+    assert result.ok, result.error
+    _argv, get_env = next(c for c in bw if c[0][1:3] == ["get", "item"])
+    assert get_env["BW_SESSION"] == "tok-123"
+
+
+def test_builtin_unlock_is_ignored_in_auto_unlock_mode(ramdir, bw, monkeypatch, tmp_path):
+    _builtin(monkeypatch, "builtin-tok")
+    mint = mock.Mock(return_value="minted")
+    monkeypatch.setattr(vw, "mint_session", mint)
+    monkeypatch.setenv("BW_CLIENTID", "user.x")
+    monkeypatch.setenv("BW_CLIENTSECRET", "s")
+    monkeypatch.setenv("BW_MASTER_PASSWORD", "p")
+    cfg = {**_CFG, "auto_unlock": True, "server_url": "https://vault.example.com"}
+
+    result = vw.VaultwardenSource().fetch(cfg, tmp_path)
+
+    assert result.ok, result.error
+    mint.assert_called_once()
+    _argv, get_env = next(c for c in bw if c[0][1:3] == ["get", "item"])
+    assert get_env["BW_SESSION"] == "minted"

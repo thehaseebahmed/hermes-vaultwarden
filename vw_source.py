@@ -50,6 +50,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import hashlib
+import importlib
 import json
 import logging
 import threading
@@ -585,6 +586,21 @@ def _bw_status(binary: Path, appdata_dir: Path) -> dict:
     }:
         raise RuntimeError("bw status returned an unexpected authentication state")
     return status
+
+
+def _hermes_builtin_session() -> str:
+    """The token Hermes' Credential Vault holds after the user unlocked Bitwarden in it.
+
+    ``agent.vault_backends.unlock`` is not in Hermes' public plugin API, so a
+    missing module or a changed signature turns this off instead of failing.
+    It shares ``bw``'s default data directory with interactive mode, so both
+    must be logged in to the same server.
+    """
+    try:
+        unlock = importlib.import_module("agent.vault_backends.unlock")
+        return str(unlock.get_session_token("bitwarden") or "").strip()
+    except Exception:  # noqa: BLE001 - never block startup on a private import
+        return ""
 
 
 def mint_session(
@@ -1178,9 +1194,12 @@ class VaultwardenSource(SecretSource):
         # In auto_unlock mode the env token is never used: bw reads the
         # isolated profile dir, and a leftover BW_SESSION from .env was
         # issued for a different state dir (or a previous unlock).
-        # Interactive mode: the RAM-backed file `hermes vaultwarden unlock`
-        # wrote, else a BW_SESSION the user exported themselves.
-        session = "" if auto_unlock else (vw_session.read_session(home_path) or env_session)
+        # Interactive mode, newest intent first: an unlock done in this process
+        # through Hermes' own Bitwarden prompt, then the RAM-backed file
+        # `hermes vaultwarden unlock` wrote, then a BW_SESSION the user exported.
+        session = "" if auto_unlock else (
+            _hermes_builtin_session() or vw_session.read_session(home_path) or env_session
+        )
         if auto_unlock and env_session:
             result.warnings.append(
                 f"auto_unlock: ignoring {session_env} from the environment; "

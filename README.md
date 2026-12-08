@@ -138,6 +138,17 @@ Setup never writes `BW_SESSION` to `.env`. It takes a session from `--session`
 `unlock`; with none, it runs `unlock` for you. An existing `BW_SESSION` in
 `.env` from an older setup is still read, but you can delete it.
 
+Hermes' own Bitwarden unlock also counts: if you unlock Bitwarden in the
+Credential Vault (the masked CLI prompt, or Desktop's Passwords & Logins →
+Unlock), the next secret load in that process uses its token, and `/vaultwarden
+reload` applies it. That token never touches the filesystem, so it is the
+tightest option. It takes priority over the file and `BW_SESSION`. Caveats: it
+relies on an internal Hermes module (`agent.vault_backends.unlock`, not in the
+public plugin API, so `hermes plugins validate` warns and a Hermes update can
+break it; the plugin then simply ignores it), it shares `bw`'s default data
+directory with this mode so both must use the same server, and `bw lock` from
+either side locks both.
+
 After a reboot the gateway starts locked: run `hermes vaultwarden unlock`, then
 reload (below).
 
